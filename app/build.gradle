@@ -1,0 +1,64 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.kx.voicehook'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.kx.voicehook"
+        minSdk 26
+        targetSdk 34
+        versionCode 124
+        versionName "1.0.120"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        debug {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    packaging {
+        jniLibs {
+            // 允许运行时从 APK 中解压 libsilk_codec.so（可写目录加载）
+            useLegacyPackaging = true
+        }
+    }
+
+    // 仅在带 -PwithSilk 时编译 JNI（需要 NDK + SILK SDK 源码）。
+    // 不想编 native 时：./gradlew assembleRelease，配置里 silk.provider 用 "remote" 或依赖宿主自编码。
+    if (project.hasProperty("withSilk")) {
+        ndkVersion "26.1.10909125"
+        externalNativeBuild {
+            cmake {
+                path "src/main/cpp/CMakeLists.txt"
+                version "3.22.1"
+            }
+        }
+        defaultConfig {
+            ndk {
+                abiFilters 'arm64-v8a', 'armeabi-v7a'
+            }
+        }
+    }
+}
+
+dependencies {
+    // Xposed / LSPosed 运行时由框架提供，只参与编译
+    compileOnly 'de.robv.android.xposed:api:82'
+}

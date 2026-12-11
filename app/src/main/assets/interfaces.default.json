@@ -1,0 +1,702 @@
+{
+  "_revision": 65,
+  "schema": 2,
+  "name": "默认接口配置 / VoiceHook",
+  "updatedAt": "2026-12-10",
+  "_readme": [
+    "这是本模块唯一的“接口文件”。它同时描述了三件事：",
+    "1) 宿主 App 的 hook 点位（类名/方法名/签名/参数模板），换微信或 QQ 版本时只改这里，不用重新编译模块；",
+    "2) 发送链路（record_replace 替换录音后模拟按住说话，或 silk_inject 直发）；",
+    "3) 搜索接口（音乐/图片），支持任意自建 API，返回 JSON 用 listPath + fields 映射。",
+    "占位符：{keyword} {keyword_raw} {page} {limit} {timestamp} 用于 HTTP 请求；",
+    "$talker $fileName $durationMs $path $scene $prefix $self 用于反射调用参数。",
+    "_revision 是配置版本号：低于模块内置版本(_revision=3)的旧缓存会被自动丢弃。",
+    "你自己长期维护的配置写 \"_revision\": 999 就能固定不被覆盖。",
+    "把本文件改好后，在悬浮窗『接口』页点『导入接口文件』即可热生效。"
+  ],
+  "ui": {
+    "bubbleText": "音",
+    "panelWidthDp": 336,
+    "maxResults": 20,
+    "showPreview": true,
+    "theme": "dark",
+    "_attachFallback_desc": "类名没命中 chatActivities 时，按“类名像聊天页”兜底挂载浮动球。宿主升级把类名改了也不会消失，默认 true",
+    "attachFallback": true,
+    "_onlyChatPages_desc": "1.0.119 起默认 true：只在精确白名单的聊天页挂球，二级页面（聊天信息/钱包/浏览器等）不挂，避免 insets 二次分配导致黑块；显式设为 false 可退回任何页面都挂球",
+    "onlyChatPages": true,
+    "_debugLog_desc": "把未命中的 Activity 类名写进 LSPosed 日志，方便补配置；确认没问题后可关掉，默认 true",
+    "debugLog": true
+  },
+  "apps": {
+    "wechat": {
+      "label": "微信",
+      "packages": [
+        "com.tencent.mm"
+      ],
+      "_chatActivities_desc": "1.0.120：微信 8.0.80 的聊天页与消息列表共用 com.tencent.mm.ui.LauncherUI（靠 Fragment 切换，没有独立 ChattingUI），所以必须把 LauncherUI 列入白名单，否则严格模式下主页和聊天页都不挂球。二级页面（聊天信息/钱包/浏览器）不是 LauncherUI，仍被拦掉，不会二次分配 insets 产生黑块。",
+      "chatActivities": [
+        "*LauncherUI",
+        "*ChattingUI*",
+        "*ChattingUIComponentActivity*",
+        "*ChattingUIProxyUI*",
+        "*ChattingActivity*",
+        "*ChatActivity*",
+        "*ChattingUIEx*"
+      ],
+      "talker": {
+        "intentKeys": [
+          "Chat_User",
+          "Chat_UserName",
+          "chat_username",
+          "Contact_User",
+          "Contact_Uin",
+          "chat_uin",
+          "chat_id"
+        ],
+        "fieldNames": [
+          "chat_username",
+          "talker",
+          "username"
+        ],
+        "methodNames": [
+          "getTalker",
+          "getUsername",
+          "getChatUsername"
+        ],
+        "chatTypeIntentKey": "Chat_Type",
+        "defaultChatType": 0,
+        "_fixedTalker_desc": "非空时强制所有发送固定到这个会话（测试用 filehelper）；默认空字符串=按当前聊天页自动识别（1.0.58 起默认空：发到哪个会话跟当前聊天页走）",
+        "fixedTalker": ""
+      },
+      "send": {
+        "_strategy_note": "silk_inject（微信 8.0.80/3202 实测类名）：把已编码的 SILK 写进微信语音目录后，直接走 VoiceLogic→NetSceneUploadVoice→NetSceneQueue 五步链，无录音动画。record_replace：模拟按住说话（兼容一切版本）。native_task：8.0.80 早期构建专用，类名已失效。",
+        "strategy": "silk_inject",
+        "durationSource": "audio",
+        "fixedDurationMs": 0,
+        "prefix": "silk_",
+        "_finishRecordScene_desc": "finishRecord 第 3 参 A/B：0=真机已验证链路；1=开源实证 scene=1。默认 0，改 1 后不用重编译",
+        "finishRecordScene": 0,
+        "_scene_desc": "NetSceneUploadVoice 第 2 参 A/B：默认 0；开源实证 3220 用 1",
+        "scene": 0,
+        "_durationCapMs_desc": "时长字段声明上限（ms）：微信 8.0.80(3202) 实测必须 ≤60000（1.0.80 实证声明 191340ms 时首传与重发均失败）。每段 SILK 上报时长钳到该值",
+        "durationCapMs": 60000,
+        "_voiceSegmentMs_desc": "长语音分段长度（ms）：>0 时按帧切成多段各发一条气泡；0=不分段，整段作为单条语音发送。1.0.89 关掉分段，配合 settleAfterRecordMs 落盘等待解决单条大文件首传失败。",
+        "voiceSegmentMs": 0,
+        "_settleAfterRecordMs_desc": "落盘等待（ms）：finishRecord 调用前等待，给 VFS/索引稳定时间。1.0.90 实证等待无法解决首传失败（时序假设被推翻），默认 0=不等待。",
+        "settleAfterRecordMs": 0,
+        "_manualDispatch_desc": "1.0.91 核心开关：finishRecord(e1.u) 内部已自带原生上传（反汇编实证 e1.x(d1)->n1.H1，带消息绑定与回调）。默认 false=不再手工构造/投递 NetSceneUploadVoice——之前每版手工再投一个不绑消息的 scene，两个 scene 抢同一文件，正是首传失败（红感叹号）与消息转圈的根源。true=恢复旧手工投递，仅供对照实验。",
+        "manualDispatch": true,
+        "_voiceRecord_desc": "startRecord 插入的 voiceinfo 记录定位：w81.e1.k(fileName) -> w81.d1，时长字段 l(int ms)。发送前把 finishRecord 的 durationMs 写回该字段，保证 DB 与发送 API 同源",
+        "voiceRecord": {
+          "class": "w81.d1",
+          "getterOwner": "w81.e1",
+          "getterMethod": "k",
+          "durationField": "l"
+        },
+        "steps": {
+          "startRecord": {
+            "_desc": "创建 voiceinfo 记录并返回内部文件名，等价于按下录音键",
+            "class": "w81.e1",
+            "classCandidates": [
+              "w81.e1"
+            ],
+            "method": "h",
+            "methodCandidates": [
+              "h",
+              "startRecord"
+            ],
+            "static": true,
+            "paramTypes": [
+              "java.lang.String",
+              "java.lang.String"
+            ],
+            "args": [
+              "$talker",
+              "$prefix"
+            ],
+            "returns": "fileName",
+            "_auto": true
+          },
+          "getFullPath": {
+            "_desc": "文件名 -> 语音文件绝对路径。8.0.80 实测调用：lk(storage, fileName, false, true)，最后一个 boolean 必须为 true，否则返回的不是可写路径（实测返回 null 或不可写路径）。",
+            "class": "pd0.b",
+            "classCandidates": [
+              "pd0.b"
+            ],
+            "method": "lk",
+            "methodCandidates": [
+              "lk"
+            ],
+            "static": false,
+            "paramTypes": [
+              "pw5.x",
+              "java.lang.String",
+              "boolean",
+              "boolean"
+            ],
+            "args": [
+              "$storage",
+              "$fileName",
+              false,
+              true
+            ],
+            "returns": "path",
+            "_auto": true,
+            "serviceClass": "jq3.u0",
+            "serviceGetter": "kj5.n0.c",
+            "storageType": "pw5.x",
+            "storageField": "j"
+          },
+          "finishRecord": {
+            "_desc": "finishRecord(fileName, durationMs, 0, msgInfo, msgSource) -> boolean。反汇编确认：第 1 个参数是 startRecord 返回的文件名（内部 n1.r1 按 FileName 查 voiceinfo 表），第 2 个是时长毫秒，第 4 个传 null 时宿主自己 new f9() 建消息记录。",
+            "class": "w81.e1",
+            "classCandidates": [
+              "w81.e1"
+            ],
+            "method": "u",
+            "methodCandidates": [
+              "u"
+            ],
+            "static": true,
+            "paramTypes": [
+              "java.lang.String",
+              "int",
+              "int",
+              "com.tencent.mm.storage.f9",
+              "java.lang.String"
+            ],
+            "args": [
+              "$fileName",
+              "$durationMs",
+              "$finishRecordScene",
+              null,
+              ""
+            ],
+            "signatureHint": "static boolean (String,int,int,com.tencent.mm.storage.f9,String)",
+            "_auto": true
+          },
+          "uploadScene": {
+            "_desc": "NetSceneUploadVoice（8.0.80/3202：w81.o）。两个构造器：(String,boolean)=CDN 分片上传、(String,int)=老 CGI 单片上传（约320KB 上限）。1.0.95 首选 CDN",
+            "class": "w81.o",
+            "classCandidates": [
+              "w81.o"
+            ],
+            "method": "<init>",
+            "paramTypes": [
+              "java.lang.String",
+              "int"
+            ],
+            "ctors": [
+              {
+                "_note": "1.0.95 首选：useCdnUpload=true 走 CDN 分片上传。实证：745KB 消息点感叹号重发成功（重发走 CDN），FunBox 1.1MB 一次成功也必是 CDN。1.0.90 失败是因为 boolean=false+单参数投递两处都错；本次配合已验证健康的两参数 doScene",
+                "paramTypes": [
+                  "java.lang.String",
+                  "boolean"
+                ],
+                "args": [
+                  "$fileName",
+                  true
+                ]
+              },
+              {
+                "paramTypes": [
+                  "java.lang.String",
+                  "int"
+                ],
+                "args": [
+                  "$fileName",
+                  "$scene"
+                ]
+              }
+            ],
+            "_auto": true
+          },
+          "dispatch": {
+            "_desc": "NetSceneQueue（8.0.80/3202 实测：modelbase.s1，final 类，实现 modelbase.u0 接口）",
+            "class": "com.tencent.mm.modelbase.s1",
+            "classCandidates": [
+              "com.tencent.mm.modelbase.s1"
+            ],
+            "method": "doScene",
+            "methodCandidates": [
+              "doScene"
+            ],
+            "instance": "service",
+            "_auto": true
+          }
+        },
+        "image": {
+          "enabled": true,
+          "_note": "微信图片直发主路线=SendImgProxyUI 入口直调（8.0.80 官方无 UI 发图代理，反汇编实证 extras=CropImage_OutputPath_List+GalleryUI_ToUser，ImgSendLogic/uploadmsgimg 链），无需用户先手动发图；入口类找不到时退化捕获重放，仍失败保存相册并打日志。旧反射链路（SendMsgMgr）仅老版本可用。",
+          "classCandidates": [
+            "com.tencent.mm.model.sendmsg.SendMsgMgr",
+            "com.tencent.mm.model.SendMsgMgr"
+          ],
+          "method": "sendImg",
+          "methodCandidates": [
+            "sendImg"
+          ],
+          "paramTypes": [
+            "android.content.Context",
+            "java.lang.String",
+            "java.lang.String",
+            "int"
+          ],
+          "args": [
+            "$context",
+            "$talker",
+            "$path",
+            0
+          ],
+          "instance": "service"
+        },
+        "_dexAuto_desc": "类名/方法名全部来自 dex 自动发现（DexResolver）：用日志 TAG 字符串锚点定位类，再按方法签名挑入口，结果按『宿主版本+APK 指纹』缓存。微信升级后无需改配置 —— 指纹变化会自动重扫。下面写的值是 8.0.80(3202) 的实测结果，仅作为扫描失败时的兜底。"
+      },
+      "adapt": {
+        "_desc": "微信 dex 语义适配规则（多版本通用）。原理：混淆会改类名/方法名，但日志 TAG、文件路径等字符串常量不变。每个 role 用 anchors 关键词在 dex 里找引用它的类，再用 class/methods 声明式条件筛出入口。新版本微信适配失败时，只需在悬浮窗导入更新本节点，无需重新编译模块。类型模式：String/int/boolean/long/void/object(非基本类型)/*(任意)/包名前缀*(如 com.tencent.mm.storage.*)；return 可写数组=任一匹配。",
+        "enabled": true,
+        "matchMode": "contains",
+        "_matchMode_desc": "关键词匹配方式：contains=子串（更宽松，默认）/ exact=整串相等",
+        "roles": {
+          "voiceLogic": {
+            "_desc": "语音核心类：建档 / 取路径 / 投递三步同在一个类。8.0.80(3202) 实测 w81.e1",
+            "anchors": [
+              "MicroMsg.VoiceLogic"
+            ],
+            "class": {
+              "excludeInner": true
+            },
+            "methods": {
+              "startRecord": {
+                "return": "String",
+                "params": [
+                  "String",
+                  "String"
+                ]
+              },
+              "path": {
+                "return": "String",
+                "minParams": 1,
+                "maxParams": 3,
+                "anyParam": "String",
+                "exclude": "startRecord"
+              },
+              "finishRecord": {
+                "return": "boolean",
+                "minParams": 3,
+                "maxParams": 5,
+                "params": [
+                  "String",
+                  "int",
+                  "int"
+                ],
+                "paramAt": {
+                  "3": "com.tencent.mm.storage.*"
+                }
+              }
+            }
+          },
+          "uploadScene": {
+            "_desc": "上传场景 NetSceneUploadVoice。8.0.80 实测 w81.o",
+            "anchors": [
+              "MicroMsg.NetSceneUploadVoice"
+            ],
+            "class": {
+              "excludeInner": true
+            },
+            "ctor": {
+              "params": [
+                "String"
+              ]
+            }
+          },
+          "queue": {
+            "_desc": "发送队列 NetSceneQueue，final 类优先。8.0.80 实测 com.tencent.mm.modelbase.s1",
+            "anchors": [
+              "MicroMsg.NetSceneQueue"
+            ],
+            "class": {
+              "excludeInner": true,
+              "notAbstract": true,
+              "preferFinal": true
+            },
+            "methods": {
+              "dispatch": {
+                "params": [
+                  "object",
+                  "*"
+                ],
+                "return": [
+                  "int",
+                  "boolean",
+                  "void"
+                ]
+              }
+            }
+          },
+          "getFullPath": {
+            "_desc": "可选增强：文件名→绝对路径服务类（8.0.80 实测 pd0.b.lk）。扫到写回 send.steps.getFullPath，扫不到保留原配置",
+            "enabled": false,
+            "anchors": [
+              "MicroMsg.VoiceMgr"
+            ],
+            "class": {
+              "excludeInner": true
+            },
+            "methods": {
+              "path": {
+                "return": "String",
+                "params": [
+                  "*",
+                  "String",
+                  "boolean",
+                  "boolean"
+                ]
+              }
+            }
+          },
+          "voiceRecord": {
+            "_desc": "可选增强：voiceinfo DB 记录类（8.0.80 实测 w81.d1）。扫到写回 send.voiceRecord，扫不到保留原配置",
+            "enabled": false,
+            "anchors": [
+              "MicroMsg.VoiceLogic"
+            ],
+            "class": {
+              "excludeInner": true,
+              "excludeRef": "voiceLogic"
+            },
+            "fields": {
+              "duration": {
+                "type": "int",
+                "nameHints": [
+                  "l",
+                  "length",
+                  "duration",
+                  "time"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "silk": {
+        "provider": "local",
+        "sampleRate": 24000,
+        "_maxDurationMs_desc": "编码后把 SILK 裁到该时长（ms）；0=不裁剪。1.0.89：文件保留完整时长不裁剪，整段作为单条语音发送，靠 send.settleAfterRecordMs 落盘等待解决大文件首传失败。1.0.86 的『裁到60s』与 1.0.88 的『切多段』都会改变单条完整性，已废弃",
+        "maxDurationMs": 0,
+        "_maxFileBytes_desc": "1.0.99：4MB 上限，防止二次压缩把 64k 高码率压回去（270s×64k≈2.2MB）。CDN 上传路径 FunBox 实证 1.1MB 可行，2.2MB 待验证",
+        "maxFileBytes": 4194304,
+        "_useDtx_desc": "1.0.95：false，对齐 FunBox 成功样本（DTX 静音帧=0）",
+        "useDtx": false,
+        "_bitRate_desc": "1.0.100：100000（编码器 MAX_TARGET_RATE_BPS 上限，拉满）。实证链：32k→30199、40k→36.1k、64k 能传成功且播放正常；CDN 上传 2.2MB 可行。100k 预计 270s≈3.4MB",
+        "bitRate": 100000,
+        "tencentHeader": true,
+        "prefixByte": true,
+        "remote": {
+          "url": "",
+          "method": "POST",
+          "headers": {
+            "Content-Type": "application/octet-stream"
+          },
+          "timeoutMs": 30000
+        },
+        "_prefixByte_desc": "微信 8.0.80 的语音文件是 0x02 + '#!SILK_V3'（10 字节头）。少了 0x02 这句语音气泡能发出去，但点开没声音 —— 这是实测踩到的坑。"
+      },
+      "voiceButton": {
+        "textHints": [
+          "按住 说话",
+          "按住说话",
+          "按住 录音",
+          "按住 讲话"
+        ],
+        "idNames": [
+          "btn_say",
+          "chatting_voice_btn",
+          "voice_btn"
+        ],
+        "ensureVoiceModeIdNames": [
+          "btn_voice",
+          "voice_btn",
+          "chatting_voice_mode_btn"
+        ],
+        "switchHints": [
+          "切换到语音输入",
+          "切换到语音",
+          "语音输入"
+        ],
+        "longStripFallback": true,
+        "longPressExtraMs": 500
+      }
+    },
+    "qq": {
+      "label": "QQ",
+      "packages": [
+        "com.tencent.mobileqq"
+      ],
+      "chatActivities": [
+        "*ChatActivity*",
+        "*AIOActivity*",
+        "*AioActivity*",
+        "*ChatUIActivity*",
+        "*ChatFragmentActivity*",
+        "*AIO*Activity*",
+        "*ChatsActivity*",
+        "*ChatActivityEx*"
+      ],
+      "talker": {
+        "intentKeys": [
+          "uin",
+          "intent_uin",
+          "friend_uin",
+          "peerUin",
+          "chatUin",
+          "Chat_Uin",
+          "friendUin"
+        ],
+        "fieldNames": [
+          "uin",
+          "peerUin",
+          "friendUin"
+        ],
+        "methodNames": [
+          "getUin",
+          "getPeerUin"
+        ],
+        "chatTypeIntentKey": "uintype",
+        "defaultChatType": 0,
+        "_fixedTalker_desc": "非空时强制所有发送固定到这个会话（QQ uin 纯数字字符串，按字符串处理不转数值）；默认空=按当前聊天页自动识别",
+        "fixedTalker": ""
+      },
+      "send": {
+        "strategy": "silk_inject",
+        "_strategy_desc": "silk_inject（QQ NT 直发，9.3.25 实测）：hook MsgServiceImpl/IKernelMsgService$CppProxy.sendMsg 捕获 Contact 与服务实例，构建 PttElement(filePath=我们的SILK) 后直接 sendMsg，kernel 自动上传，无录音动画。首次使用前需在与目标会话随便发一条消息完成捕获。record_replace：Hook AudioRecord 提供 PCM + 模拟按住说话（QQ 自己编码 SILK，作为回退，改 strategy 即可切回）。",
+        "_nt_desc": "QQ NT kernel 直发参数（QqSilkInjectSender 使用）。主路线=QAuxiliary 同款（QRoute.api 调 getUidFromUin 转 uid 凭空构造 Contact + IMsgUtilApi.createPttElement + IMsgService.sendMsg，QQ≥9.0.8 实证，9.3.25 接口全部核实存在）；兜底=NapCat 手工构造 PttElement + 捕获的 MsgServiceImpl/CppProxy 实例。elementType=4(PTT)、formatType=1(SILK)、voiceType=1 来自 NapCat 实证。",
+        "nt": {
+          "qrouteClass": "com.tencent.mobileqq.qroute.QRoute",
+          "relationApiClass": "com.tencent.relation.common.api.IRelationNTUinAndUidApi",
+          "msgUtilApiClass": "com.tencent.qqnt.msg.api.IMsgUtilApi",
+          "msgServiceApiClass": "com.tencent.qqnt.msg.api.IMsgService",
+          "msgServiceClass": "com.tencent.qqnt.msg.api.impl.MsgServiceImpl",
+          "kernelClass": "com.tencent.qqnt.kernel.nativeinterface.IKernelMsgService$CppProxy",
+          "contactClass": "com.tencent.qqnt.kernelpublic.nativeinterface.Contact",
+          "pttClass": "com.tencent.qqnt.kernel.nativeinterface.PttElement",
+          "msgElementClass": "com.tencent.qqnt.kernel.nativeinterface.MsgElement",
+          "callbackClass": "com.tencent.qqnt.kernel.nativeinterface.IOperateCallback",
+          "chatType": 2,
+          "_chatType_desc": "Contact 构造用：真机实证 C2C 好友会话 peerUid=uin 时 chatType=2（QQ NT 9.3.25，sendMsg code=0）；1=旧版 C2C 表述，按需覆盖；guildId 传空串",
+          "guildId": "",
+          "elementType": 4,
+          "formatType": 1,
+          "voiceType": 1,
+          "voiceChangeType": 0,
+          "playState": 1,
+          "autoConvertText": 0,
+          "storeID": 0,
+          "canConvert2Text": true,
+          "isInApplicationDataPath": false,
+          "durationUnit": "ms",
+          "waveAmplitudes": [
+            0,
+            18,
+            9,
+            23,
+            16,
+            17,
+            16,
+            15,
+            44,
+            17,
+            24,
+            20,
+            14,
+            15,
+            17
+          ]
+        },
+        "durationSource": "audio",
+        "_durationUnit_desc": "QQ NT 直发时长单位：\"ms\"（QAuxiliary 实证直发成功，默认）|\"sec\"（NapCat 同款）。两开源项目矛盾，先按 ms，用户手发一条真实语音后日志「PttElement.setDuration 真值」定案后改这里即可",
+        "durationUnit": "ms",
+        "fixedDurationMs": 0,
+        "prefix": "silk_",
+        "steps": {
+          "_note": "QQ NT 的发送链与微信不同，这里只保留结构示例；确认好类名/签名后把 strategy 改成 silk_inject 即可复用同一套执行器。",
+          "startRecord": {
+            "class": "",
+            "classCandidates": [],
+            "method": "startRecord",
+            "methodCandidates": [
+              "startRecord"
+            ],
+            "static": false,
+            "paramTypes": [
+              "java.lang.String",
+              "java.lang.String"
+            ],
+            "args": [
+              "$talker",
+              "$prefix"
+            ],
+            "returns": "fileName"
+          },
+          "getFullPath": {
+            "class": "",
+            "method": "getFullPath",
+            "methodCandidates": [
+              "getFullPath"
+            ],
+            "static": false,
+            "paramTypes": [
+              "java.lang.String"
+            ],
+            "args": [
+              "$fileName"
+            ],
+            "returns": "path"
+          },
+          "finishRecord": {
+            "class": "",
+            "method": "finishRecord",
+            "methodCandidates": [
+              "finishRecord"
+            ],
+            "static": false,
+            "paramTypes": [
+              "java.lang.String",
+              "int"
+            ],
+            "args": [
+              "$fileName",
+              "$durationMs"
+            ],
+            "returns": "ok"
+          },
+          "uploadScene": {
+            "class": "",
+            "classCandidates": [],
+            "ctors": [
+              {
+                "paramTypes": [
+                  "java.lang.String"
+                ],
+                "args": [
+                  "$fileName"
+                ]
+              }
+            ],
+            "returns": "scene"
+          },
+          "dispatch": {
+            "class": "",
+            "method": "send",
+            "methodCandidates": [
+              "send",
+              "doScene"
+            ],
+            "paramTypes": [],
+            "args": [
+              "$scene"
+            ],
+            "instance": "captured"
+          }
+        },
+        "image": {
+          "enabled": true,
+          "mode": "nt",
+          "_mode_desc": "nt = QQ NT kernel 直发（NapCat 配方，PicElement + sendMsg，与语音同一条链）；save = 只保存到相册不发送",
+          "classCandidates": [],
+          "method": "sendImage",
+          "methodCandidates": [
+            "sendImage"
+          ],
+          "paramTypes": [
+            "android.content.Context",
+            "java.lang.String",
+            "java.lang.String"
+          ],
+          "args": [
+            "$context",
+            "$talker",
+            "$path"
+          ],
+          "instance": "service"
+        }
+      },
+      "silk": {
+        "provider": "local",
+        "sampleRate": 24000,
+        "_maxDurationMs_desc": "0 = 不裁剪文件；用户实测 QQ 语音可达半小时、无 60s 硬校验（FunBox 同款预编码 SILK 直注入可发长语音），播放按 SILK 帧走完整内容",
+        "maxDurationMs": 0,
+        "_maxFileBytes_desc": "QQ 侧不套用微信大小压缩逻辑（NT kernel 自管上传），0 = 不压缩；码率下限 24000bps 由编码器默认值满足",
+        "maxFileBytes": 0,
+        "_bitRate_desc": "初次编码目标码率（bps），默认 32000（FunBox 实证同款，QQ NT 有 24kbps 下限校验、32000 高于下限）；QQ 侧不做体积压缩（maxFileBytes=0）长语音体积就大",
+        "bitRate": 100000,
+        "tencentHeader": true,
+        "_prefixByte_desc": "AstrBot+NapCat 双实证：QQ NT 语音文件头带 0x02 前缀（\\x02#!SILK_V3）。若直发失败可切 false 试裸头（QAux 收藏语音直传未处理头也成功过，两种头都备着）",
+        "prefixByte": true,
+        "remote": {
+          "url": "",
+          "method": "POST",
+          "headers": {
+            "Content-Type": "application/octet-stream"
+          },
+          "timeoutMs": 30000
+        },
+        "_useDtx_desc": "码率压缩路径是否启用 DTX（默认 true，取 Silk 全局默认）",
+        "useDtx": false,
+        "_note": "1.0.106：32k→100k（QQ NT 只有 24k 下限校验无上限，kernel 直传不限体积；微信 100k 实证可用）。DTX 关闭与全路径策略一致（DTX 静音帧对播放端是无谓风险）"
+      },
+      "voiceButton": {
+        "textHints": [
+          "按住 说话",
+          "按住说话",
+          "按住 发言",
+          "按住 讲话"
+        ],
+        "idNames": [
+          "btn_ptt",
+          "voice_btn",
+          "fun_btn"
+        ],
+        "ensureVoiceModeIdNames": [
+          "voice_btn",
+          "btn_voice",
+          "btn_ptt_mode"
+        ],
+        "switchHints": [
+          "切换到语音",
+          "语音输入",
+          "切换语音"
+        ],
+        "longStripFallback": true,
+        "longPressExtraMs": 500
+      }
+    }
+  },
+  "search": {
+    "music": {
+      "active": "",
+      "providers": {},
+      "_desc": "搜索源 = 用户自己导入的 .js 脚本（模块 App「导入搜索源」）。模块内不含任何内置源，providers 恒为空，运行时由 SourceStore 注入。"
+    },
+    "image": {
+      "active": "",
+      "providers": {},
+      "_desc": "搜索源 = 用户自己导入的 .js 脚本（模块 App「导入搜索源」）。模块内不含任何内置源，providers 恒为空，运行时由 SourceStore 注入。"
+    }
+  },
+  "_fields_reference": {
+    "send.strategy": "silk_inject | record_replace",
+    "durationSource": "audio（按音频真实时长）| fixed（固定 fixedDurationMs）",
+    "steps.*.classCandidates": "按顺序尝试的类名，兼容不同版本/混淆",
+    "steps.*.methodCandidates": "按顺序尝试的方法名；paramTypes 精确匹配失败时按 signatureHint 自动匹配",
+    "steps.*.args": "参数模板，支持 $talker/$fileName/$durationMs/$path/$scene/$prefix/$context",
+    "steps.dispatch.instance": "captured（首次调用时 hook 缓存实例）| service | static | new",
+    "silk.provider": "local（JNI libsilk_codec.so）| remote（POST 音频到自建转码服务，返回 SILK 字节）",
+    "silk.sampleRate": "微信/QQ 语音常用 24000；老版本 QQ 可试 16000",
+    "search.*.providers.*.listPath": "结果数组在响应 JSON 中的路径，空字符串代表根就是数组",
+    "search.*.providers.*.fields": "字段映射；值可以是路径字符串，或 {path,unit,prefix,suffix} 对象",
+    "ui.panelWidthDp": "悬浮面板宽度，建议 320~360"
+  },
+  "_note_1_0_97": "音质修复：PcmUtil.resample 由线性插值改为加窗 sinc 多相重采样（抗混叠），实测旧算法致高频衰减+混叠，同音频编出 30134bps vs FunBox 31942bps",
+  "_note_1_0_101": "新增：音乐卡片发送（长按音乐条目的「发送」按钮），MusicCardSender 经微信静态 7 参数发送方法 (talker,xml,49,0,null,msgSource,null) 发 appmsg type=3；修复：支付/钱包沉浸页不再挂悬浮球（服务页黑块偏移）"
+}

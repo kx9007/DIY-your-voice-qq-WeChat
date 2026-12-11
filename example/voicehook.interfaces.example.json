@@ -1,0 +1,366 @@
+{
+  "_revision": 3,
+  "schema": 2,
+  "name": "默认接口配置 / VoiceHook",
+  "updatedAt": "2026-12-08",
+  "_readme": [
+    "这是本模块唯一的“接口文件”。它同时描述了三件事：",
+    "1) 宿主 App 的 hook 点位（类名/方法名/签名/参数模板），换微信或 QQ 版本时只改这里，不用重新编译模块；",
+    "2) 发送链路（record_replace 替换录音后模拟按住说话，或 silk_inject 直发）；",
+    "3) 搜索接口（音乐/图片），支持任意自建 API，返回 JSON 用 listPath + fields 映射。",
+    "占位符：{keyword} {keyword_raw} {page} {limit} {timestamp} 用于 HTTP 请求；",
+    "$talker $fileName $durationMs $path $scene $prefix $self 用于反射调用参数。",
+    "_revision 是配置版本号：低于模块内置版本(_revision=3)的旧缓存会被自动丢弃。",
+    "你自己长期维护的配置写 \"_revision\": 999 就能固定不被覆盖。",
+    "把本文件改好后，在悬浮窗『接口』页点『导入接口文件』即可热生效。"
+  ],
+
+  "ui": {
+    "bubbleText": "音",
+    "panelWidthDp": 336,
+    "maxResults": 20,
+    "showPreview": true,
+    "theme": "dark",
+
+    "_attachFallback_desc": "类名没命中 chatActivities 时，按“类名像聊天页”兜底挂载浮动球。宿主升级把类名改了也不会消失，默认 true",
+    "attachFallback": true,
+
+    "_onlyChatPages_desc": "只在聊天页显示悬浮球。默认 false：微信/QQ 任何页面都挂球，方便确认模块是否生效；设为 true 则只在聊天页出现",
+    "onlyChatPages": false,
+
+    "_debugLog_desc": "把未命中的 Activity 类名写进 LSPosed 日志，方便补配置；确认没问题后可关掉，默认 true",
+    "debugLog": true
+  },
+
+  "apps": {
+    "wechat": {
+      "label": "微信",
+      "packages": ["com.tencent.mm"],
+      "chatActivities": [
+        "*ChattingUI*",
+        "*ChattingUIComponentActivity*",
+        "*ChattingUIProxyUI*",
+        "*ChattingActivity*",
+        "*ChatActivity*",
+        "*ChattingUIEx*"
+      ],
+      "talker": {
+        "intentKeys": ["Chat_User", "Chat_UserName", "chat_username", "Contact_User", "Contact_Uin", "chat_uin", "chat_id"],
+        "fieldNames": ["chat_username", "talker", "username"],
+        "methodNames": ["getTalker", "getUsername", "getChatUsername"],
+        "chatTypeIntentKey": "Chat_Type",
+        "defaultChatType": 0
+      },
+      "send": {
+        "_strategy_note": "record_replace（默认，推荐）：hook AudioRecord 把麦克风数据换成准备好的 PCM，由微信自己编码 SILK 并上传 —— 不需要任何本地编码器，换版本也几乎不会失效。silk_inject：直接构造 NetSceneUploadVoice 上传场景，气泡更干净，但依赖 VoiceLogic 类名 + 本地 SILK 编码器（需 -PwithSilk 编译或 silk.provider=remote）。",
+        "strategy": "record_replace",
+        "durationSource": "audio",
+        "fixedDurationMs": 0,
+        "prefix": "silk_",
+        "steps": {
+          "startRecord": {
+            "_desc": "创建 voiceinfo 记录，返回内部文件名；等价于用户按下录音键时微信做的事",
+            "class": "com.tencent.mm.modelvoice.VoiceLogic",
+            "classCandidates": [
+              "com.tencent.mm.modelvoice.VoiceLogic",
+              "com.tencent.mm.modelvoice.VoiceLogicImpl"
+            ],
+            "method": "startRecord",
+            "methodCandidates": ["startRecord"],
+            "static": true,
+            "paramTypes": ["java.lang.String", "java.lang.String"],
+            "args": ["$talker", "$prefix"],
+            "returns": "fileName"
+          },
+          "getFullPath": {
+            "_desc": "把内部文件名解析成语音文件绝对路径（新版可能带一个资源 Key 参数）",
+            "class": "com.tencent.mm.modelvoice.VoiceLogic",
+            "method": "getAmrFullPath",
+            "methodCandidates": ["getAmrFullPath", "getFullPath", "getVoiceFullPath"],
+            "static": true,
+            "paramTypes": ["java.lang.String", "boolean"],
+            "args": ["$fileName", true],
+            "returns": "path"
+          },
+          "finishRecord": {
+            "_desc": "写入语音长度并落库；签名在不同版本可能是 3/4/5 个参数，按 signatureHint 自动匹配",
+            "class": "com.tencent.mm.modelvoice.VoiceLogic",
+            "method": "finishRecord",
+            "methodCandidates": ["finishRecord"],
+            "static": true,
+            "paramTypes": ["java.lang.String", "int", "int"],
+            "args": ["$fileName", "$durationMs", 0],
+            "signatureHint": "static boolean (String,int,int[,com.tencent.mm.storage.*[,String]])",
+            "returns": "ok"
+          },
+          "uploadScene": {
+            "_desc": "构造上传语音的 NetScene；优先普通 ctor(String,int)，超长/超大时用 CDN ctor(String,boolean)",
+            "class": "com.tencent.mm.modelvoice.NetSceneUploadVoice",
+            "classCandidates": [
+              "com.tencent.mm.modelvoice.NetSceneUploadVoice",
+              "com.tencent.mm.modelvoice.NetSceneUploadVoiceCDN"
+            ],
+            "ctors": [
+              { "paramTypes": ["java.lang.String", "int"], "args": ["$fileName", 0] },
+              { "paramTypes": ["java.lang.String", "boolean"], "args": ["$fileName", false] }
+            ],
+            "returns": "scene"
+          },
+          "dispatch": {
+            "_desc": "把 NetScene 投递到微信发送队列；队列实例在首次 hook 到 doScene 调用时缓存",
+            "class": "com.tencent.mm.modelbase.NetSceneQueue",
+            "classCandidates": [
+              "com.tencent.mm.modelbase.NetSceneQueue",
+              "com.tencent.mm.modelbase.NetSceneQueueImpl"
+            ],
+            "method": "doScene",
+            "methodCandidates": ["doScene", "b", "a"],
+            "paramTypes": ["com.tencent.mm.modelbase.NetSceneBase", "int"],
+            "args": ["$scene", 0],
+            "instance": "captured"
+          }
+        },
+        "image": {
+          "enabled": true,
+          "classCandidates": ["com.tencent.mm.model.sendmsg.SendMsgMgr", "com.tencent.mm.model.SendMsgMgr"],
+          "method": "sendImg",
+          "methodCandidates": ["sendImg"],
+          "paramTypes": ["android.content.Context", "java.lang.String", "java.lang.String", "int"],
+          "args": ["$context", "$talker", "$path", 0],
+          "instance": "service"
+        }
+      },
+      "silk": {
+        "provider": "local",
+        "sampleRate": 24000,
+        "maxDurationMs": 60000,
+        "tencentHeader": true,
+        "prefixByte": false,
+        "remote": {
+          "url": "",
+          "method": "POST",
+          "headers": { "Content-Type": "application/octet-stream" },
+          "timeoutMs": 30000
+        }
+      },
+      "voiceButton": {
+        "textHints": ["按住 说话", "按住说话", "按住 录音", "按住 讲话"],
+        "idNames": ["btn_say", "chatting_voice_btn", "voice_btn"],
+        "ensureVoiceModeIdNames": ["btn_voice", "voice_btn", "chatting_voice_mode_btn"],
+        "switchHints": ["切换到语音输入", "切换到语音", "语音输入"],
+        "longStripFallback": true,
+        "longPressExtraMs": 500
+      }
+    },
+
+    "qq": {
+      "label": "QQ",
+      "packages": ["com.tencent.mobileqq"],
+      "chatActivities": [
+        "*ChatActivity*",
+        "*AIOActivity*",
+        "*AioActivity*",
+        "*ChatUIActivity*",
+        "*ChatFragmentActivity*",
+        "*AIO*Activity*",
+        "*ChatsActivity*",
+        "*ChatActivityEx*"
+      ],
+      "talker": {
+        "intentKeys": ["uin", "intent_uin", "friend_uin", "peerUin", "chatUin", "Chat_Uin", "friendUin"],
+        "fieldNames": ["uin", "peerUin", "friendUin"],
+        "methodNames": ["getUin", "getPeerUin"],
+        "chatTypeIntentKey": "uintype",
+        "defaultChatType": 0
+      },
+      "send": {
+        "strategy": "record_replace",
+        "_strategy_desc": "record_replace：Hook AudioRecord 提供 PCM，再模拟“按住说话”，由 QQ 自己编码 SILK，兼容性最好；silk_inject：按下面 steps 直接调用 QQ 内部发送链，需要你按版本补齐类名。",
+        "durationSource": "audio",
+        "fixedDurationMs": 0,
+        "prefix": "silk_",
+        "steps": {
+          "_note": "QQ NT 的发送链与微信不同，这里只保留结构示例；确认好类名/签名后把 strategy 改成 silk_inject 即可复用同一套执行器。",
+          "startRecord": {
+            "class": "",
+            "classCandidates": [],
+            "method": "startRecord",
+            "methodCandidates": ["startRecord"],
+            "static": false,
+            "paramTypes": ["java.lang.String", "java.lang.String"],
+            "args": ["$talker", "$prefix"],
+            "returns": "fileName"
+          },
+          "getFullPath": {
+            "class": "",
+            "method": "getFullPath",
+            "methodCandidates": ["getFullPath"],
+            "static": false,
+            "paramTypes": ["java.lang.String"],
+            "args": ["$fileName"],
+            "returns": "path"
+          },
+          "finishRecord": {
+            "class": "",
+            "method": "finishRecord",
+            "methodCandidates": ["finishRecord"],
+            "static": false,
+            "paramTypes": ["java.lang.String", "int"],
+            "args": ["$fileName", "$durationMs"],
+            "returns": "ok"
+          },
+          "uploadScene": {
+            "class": "",
+            "classCandidates": [],
+            "ctors": [
+              { "paramTypes": ["java.lang.String"], "args": ["$fileName"] }
+            ],
+            "returns": "scene"
+          },
+          "dispatch": {
+            "class": "",
+            "method": "send",
+            "methodCandidates": ["send", "doScene"],
+            "paramTypes": [],
+            "args": ["$scene"],
+            "instance": "captured"
+          }
+        },
+        "image": {
+          "enabled": false,
+          "classCandidates": [],
+          "method": "sendImage",
+          "methodCandidates": ["sendImage"],
+          "paramTypes": ["android.content.Context", "java.lang.String", "java.lang.String"],
+          "args": ["$context", "$talker", "$path"],
+          "instance": "service"
+        }
+      },
+      "silk": {
+        "provider": "local",
+        "sampleRate": 24000,
+        "maxDurationMs": 60000,
+        "tencentHeader": true,
+        "prefixByte": false,
+        "remote": {
+          "url": "",
+          "method": "POST",
+          "headers": { "Content-Type": "application/octet-stream" },
+          "timeoutMs": 30000
+        }
+      },
+      "voiceButton": {
+        "textHints": ["按住 说话", "按住说话", "按住 发言", "按住 讲话"],
+        "idNames": ["btn_ptt", "voice_btn", "fun_btn"],
+        "ensureVoiceModeIdNames": ["voice_btn", "btn_voice", "btn_ptt_mode"],
+        "switchHints": ["切换到语音", "语音输入", "切换语音"],
+        "longStripFallback": true,
+        "longPressExtraMs": 500
+      }
+    }
+  },
+
+  "search": {
+    "music": {
+      "active": "itunes",
+      "providers": {
+        "itunes": {
+          "label": "iTunes 搜索（免 Key，30 秒试听）",
+          "enabled": true,
+          "method": "GET",
+          "url": "https://itunes.apple.com/search?term={keyword}&media=music&limit={limit}&country=cn",
+          "headers": {
+            "User-Agent": "VoiceHook/1.0",
+            "Accept": "application/json"
+          },
+          "listPath": "results",
+          "fields": {
+            "id": "trackId",
+            "title": "trackName",
+            "subtitle": "artistName",
+            "cover": "artworkUrl100",
+            "media": "previewUrl",
+            "duration": { "path": "trackTimeMillis", "unit": "ms" }
+          },
+          "maxResults": 20,
+          "pageStart": 1
+        },
+        "_custom_music_template": {
+          "label": "自建音乐接口（模板，enabled 改 true 后用）",
+          "enabled": false,
+          "method": "GET",
+          "url": "https://your-api.example.com/music/search?q={keyword}&page={page}&size={limit}",
+          "headers": {
+            "Authorization": "Bearer YOUR_TOKEN"
+          },
+          "body": "",
+          "listPath": "data.list",
+          "fields": {
+            "id": "id",
+            "title": "name",
+            "subtitle": "artist",
+            "cover": "coverUrl",
+            "media": "playUrl",
+            "duration": { "path": "duration", "unit": "s" }
+          },
+          "urlPrefix": { "cover": "" },
+          "maxResults": 20,
+          "pageStart": 1
+        }
+      }
+    },
+    "image": {
+      "active": "picsum",
+      "providers": {
+        "picsum": {
+          "label": "Lorem Picsum（免 Key，随机高清图）",
+          "enabled": true,
+          "method": "GET",
+          "url": "https://picsum.photos/v2/list?page={page}&limit={limit}",
+          "headers": { "Accept": "application/json" },
+          "listPath": "",
+          "fields": {
+            "id": "id",
+            "title": "author",
+            "subtitle": "",
+            "cover": "download_url",
+            "media": "download_url"
+          },
+          "maxResults": 20,
+          "pageStart": 1
+        },
+        "_custom_image_template": {
+          "label": "自建图片接口（模板，支持关键词搜索）",
+          "enabled": false,
+          "method": "GET",
+          "url": "https://your-api.example.com/image/search?q={keyword}&page={page}&size={limit}",
+          "headers": { "Authorization": "Bearer YOUR_TOKEN" },
+          "listPath": "data.items",
+          "fields": {
+            "id": "id",
+            "title": "title",
+            "subtitle": "author",
+            "cover": "thumb",
+            "media": "original"
+          },
+          "maxResults": 20,
+          "pageStart": 1
+        }
+      }
+    }
+  },
+
+  "_fields_reference": {
+    "send.strategy": "silk_inject | record_replace",
+    "durationSource": "audio（按音频真实时长）| fixed（固定 fixedDurationMs）",
+    "steps.*.classCandidates": "按顺序尝试的类名，兼容不同版本/混淆",
+    "steps.*.methodCandidates": "按顺序尝试的方法名；paramTypes 精确匹配失败时按 signatureHint 自动匹配",
+    "steps.*.args": "参数模板，支持 $talker/$fileName/$durationMs/$path/$scene/$prefix/$context",
+    "steps.dispatch.instance": "captured（首次调用时 hook 缓存实例）| service | static | new",
+    "silk.provider": "local（JNI libsilk_codec.so）| remote（POST 音频到自建转码服务，返回 SILK 字节）",
+    "silk.sampleRate": "微信/QQ 语音常用 24000；老版本 QQ 可试 16000",
+    "search.*.providers.*.listPath": "结果数组在响应 JSON 中的路径，空字符串代表根就是数组",
+    "search.*.providers.*.fields": "字段映射；值可以是路径字符串，或 {path,unit,prefix,suffix} 对象",
+    "ui.panelWidthDp": "悬浮面板宽度，建议 320~360"
+  }
+}

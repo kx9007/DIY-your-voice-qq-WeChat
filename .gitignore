@@ -1,0 +1,24 @@
+# Android / Gradle 构建产物
+.gradle/
+build/
+build_manual/
+local.properties
+*.apk
+*.apk.idsig
+
+# 签名密钥（构建脚本会在本地自动生成，切勿提交）
+*.jks
+*.keystore
+
+# 本地调试缓存与接口配置（示例配置见 example/）
+*.bak
+*_tmp.txt
+vh_*.txt
+pushcfg.json
+
+# IDE / 系统文件
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
